@@ -8,7 +8,7 @@ import { PageLoader } from "@/components/layout/page-loader";
 import { AiWait } from "@/components/layout/ai-wait";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/layout/empty-state";
-import { academicPlannerService } from "@/services/academic-planner.service";
+import { academicPlannerService, type PlannerVersionPayload } from "@/services/academic-planner.service";
 import { formatStatusLabel } from "@/lib/display-labels";
 import { formatDate } from "@/lib/utils";
 import { PlannerStatusBanner } from "@/components/planner/planner-status-banner";
@@ -44,6 +44,8 @@ export function PlannerWorkspace({ plannerId, versionId, readOnly, listHref, aut
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["planner-version", plannerId, versionId],
     queryFn: () => academicPlannerService.getVersion(plannerId, versionId),
+    refetchInterval: (query) =>
+      lessonsStillGenerating(query.state.data) ? 5_000 : false,
   });
 
   const generate = useMutation({
@@ -59,8 +61,10 @@ export function PlannerWorkspace({ plannerId, versionId, readOnly, listHref, aut
         }
       }
       toast({
-        title: "Schedule ready",
-        description: "Chapters were analyzed and lessons were placed on the calendar.",
+        title: lessonsStillGenerating(payload) ? "Schedule started" : "Schedule ready",
+        description: lessonsStillGenerating(payload)
+          ? "The calendar is ready. Each activity appears when that chapter is finished."
+          : "Chapters were analyzed and lessons were placed on the calendar.",
         variant: "success",
       });
     },
@@ -206,6 +210,12 @@ export function PlannerWorkspace({ plannerId, versionId, readOnly, listHref, aut
         }
       />
 
+      {lessonsStillGenerating(data) && (
+        <p className="text-sm text-muted-foreground">
+          Activities appear one chapter at a time. Days that are already filled stay on the calendar.
+        </p>
+      )}
+
       <PlannerStatusBanner payload={data} />
 
       {!readOnly && (
@@ -328,5 +338,11 @@ export function PlannerWorkspace({ plannerId, versionId, readOnly, listHref, aut
       )}
       </div>
     </div>
+  );
+}
+
+function lessonsStillGenerating(payload: PlannerVersionPayload | undefined): boolean {
+  return (payload?.lessons ?? []).some((lesson) =>
+    /Generating the activity for /i.test(lesson.teacherNotes ?? ""),
   );
 }

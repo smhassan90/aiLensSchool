@@ -26,7 +26,7 @@ import { TimetableResolverService } from '../timetables/timetable-resolver.servi
 import { teacherDisplayName } from '../common/utils/person-name';
 import { gradeClassLabel, sectionClassLabel } from '../common/utils/section-class-label';
 import { joinCompiledChapter } from '../ai/schemas/chapter-compile.schema';
-import { teacherGuideBullets } from './section-teaching-plan';
+import { packNeedsRefresh, teacherGuideBullets } from './section-teaching-plan';
 import { plannerChapterContentHash, plannerChapterContentStatus } from './planner-content.util';
 import { fixLibraryTextEncoding } from '../library-books/fix-library-text-encoding';
 import { AcademicPlannersService } from './academic-planners.service';
@@ -48,10 +48,17 @@ import {
 import { CHAPTER_TEACHING_PACK_PROMPT_VERSION } from '../ai/prompts';
 import { refreshChapterTeachingPack } from '../library-books/chapter-teaching-pack.refresh';
 import {
+  activityDayNotes,
+  chooseShowableChapterActivity,
   explainShowableSavedActivityFailures,
   isShowableSavedActivity,
   type SavedActivity,
 } from './saved-activity-plan';
+import {
+  calendarThenActivityRefresh,
+  refreshActivityChaptersInOrder,
+  type ActivityRefreshChapter,
+} from './activity-refresh-queue';
 import { assignActivityFormatIndexes } from './classroom-activity-styles';
 import { generateDayPlanFromTeachingPacks, rebuildLessonFromPack } from './day-plan-from-teaching-pack';
 import { moveLesson as moveLessonOnSlots } from './schedule-engine';
@@ -71,6 +78,7 @@ export class AcademicPlannersWorkflowService {
   ) {}
 
   private readonly generateInflight = new Map<string, Promise<Partial<PlannerVersionPayload>>>();
+  private readonly activityRefreshInflight = new Set<string>();
 
   async list(
     user: AuthUser,
@@ -626,8 +634,6 @@ export class AcademicPlannersWorkflowService {
       });
     }
 
-    const packRefreshWarnings = await this.refreshTeachingPacks(version.chapters);
-
     let settings = version.settings as PlannerSettings;
     let chapters = await this.ensureChaptersAnalyzed(
       schoolId,
@@ -709,6 +715,38 @@ export class AcademicPlannersWorkflowService {
       chapterTextsByLibraryId.set(ch.libraryBookChapterId, loaded.text);
     }
 
+    const generatingLibraryChapterIds = new Set<string>();
+    const refreshChapters: Array<ActivityRefreshChapter & { libraryBookChapterId: string }> = [];
+    for (const ch of chapters) {
+      if (!ch.libraryBookChapterId) continue;
+      const pack = packsForDayPlan.get(ch.libraryBookChapterId);
+      const chapterText = chapterTextsByLibraryId.get(ch.libraryBookChapterId) ?? '';
+      const showable = Boolean(
+        pack &&
+          chooseShowableChapterActivity({
+            activities: pack.activities,
+            chapterText,
+          }),
+      );
+      const stale =
+        !pack ||
+        packNeedsRefresh({
+          storedHash: pack.contentHash,
+          storedPromptVersion: pack.promptVersion,
+          contentHash: ch.contentHash ?? pack.contentHash,
+          promptVersion: CHAPTER_TEACHING_PACK_PROMPT_VERSION,
+        });
+      if (!showable) generatingLibraryChapterIds.add(ch.libraryBookChapterId);
+      if (!showable || stale) {
+        refreshChapters.push({
+          id: ch.libraryBookChapterId,
+          libraryBookChapterId: ch.libraryBookChapterId,
+          title: ch.titleSnapshot,
+          hadShowable: showable,
+        });
+      }
+    }
+
     const dayPlan = generateDayPlanFromTeachingPacks({
       chapters: chapters.map((c) => ({
         chapterKey: c.chapterKey,
@@ -723,6 +761,7 @@ export class AcademicPlannersWorkflowService {
       teachingSlots: slotResult.slots,
       settings,
       timetableSource: slotResult.timetableSource,
+      generatingLibraryChapterIds,
     });
 
     const hasLibraryChapters = chapters.some((chapter) => chapter.libraryBookChapterId);
@@ -770,8 +809,11 @@ export class AcademicPlannersWorkflowService {
     if (slotResult.warnings.length) {
       plan.summary.warnings.push(...slotResult.warnings);
     }
-    if (packRefreshWarnings.length) {
-      plan.summary.warnings.push(...packRefreshWarnings);
+    if (refreshChapters.length) {
+      plan.summary.warnings.push({
+        code: 'ACTIVITY_REFRESH_RUNNING',
+        message: 'Activity days fill in as each chapter pack is ready.',
+      });
     }
     if (fallbackApplied.applied) {
       plan.summary.warnings.push({
@@ -838,7 +880,102 @@ export class AcademicPlannersWorkflowService {
       });
     });
 
-    return this.planners.getVersionPayload(user, plannerId, versionId);
+    const payload = await this.planners.getVersionPayload(user, plannerId, versionId);
+    if (refreshChapters.length && !this.activityRefreshInflight.has(versionId)) {
+      const { body, refresh } = calendarThenActivityRefresh(payload, () =>
+        this.refreshActivityChapters(schoolId, versionId, refreshChapters),
+      );
+      this.activityRefreshInflight.add(versionId);
+      void refresh.finally(() => {
+        this.activityRefreshInflight.delete(versionId);
+      });
+      return body;
+    }
+    return payload;
+  }
+
+  private async refreshActivityChapters(
+    schoolId: string,
+    versionId: string,
+    chapters: Array<ActivityRefreshChapter & { libraryBookChapterId: string }>,
+  ) {
+    await refreshActivityChaptersInOrder(chapters, {
+      refresh: async (chapter) => {
+        try {
+          await refreshChapterTeachingPack(this.prisma, chapter.id);
+        } catch (error) {
+          throw error;
+        }
+        const placed = await this.placeShowableActivity(schoolId, versionId, chapter.id, chapter.title);
+        if (placed) return { status: 'showable' as const };
+        const pack = await loadTeachingPacksByChapterIds(this.prisma, [chapter.id]);
+        const saved = pack.get(chapter.id);
+        const text = await this.content.loadChapterText(schoolId, chapter.id);
+        const failures = (saved?.activities ?? []).flatMap((activity) =>
+          explainShowableSavedActivityFailures(activity, text.text),
+        );
+        return {
+          status: 'rejected' as const,
+          reason: failures[0] ?? `The activity for ${chapter.title} did not pass the teaching check.`,
+        };
+      },
+      onFailure: async (chapter, note) => {
+        await this.writeActivityDayNote(versionId, chapter.id, note, chapter.title);
+      },
+    });
+  }
+
+  private async placeShowableActivity(
+    schoolId: string,
+    versionId: string,
+    libraryBookChapterId: string,
+    chapterTitle: string,
+  ): Promise<boolean> {
+    const packs = await loadTeachingPacksByChapterIds(this.prisma, [libraryBookChapterId]);
+    const pack = packs.get(libraryBookChapterId);
+    if (!pack) return false;
+    const loaded = await this.content.loadChapterText(schoolId, libraryBookChapterId);
+    const selected = chooseShowableChapterActivity({
+      activities: pack.activities,
+      chapterText: loaded.text,
+    });
+    if (!selected) return false;
+    const day = activityDayNotes({
+      chapterTitle,
+      activities: pack.activities,
+      chapterText: loaded.text,
+      periodMinutes: 40,
+    });
+    await this.writeActivityDayNote(versionId, libraryBookChapterId, day.notes, day.title);
+    return true;
+  }
+
+  private async writeActivityDayNote(
+    versionId: string,
+    libraryBookChapterId: string,
+    notes: string,
+    titleSuffix: string,
+  ) {
+    const lessons = await this.prisma.plannerLesson.findMany({
+      where: {
+        versionId,
+        kind: PlannerLessonKind.ACTIVITY,
+        chapter: { libraryBookChapterId },
+      },
+      select: { id: true, title: true },
+    });
+    for (const lesson of lessons) {
+      const marker = ' · ';
+      const head = lesson.title.includes(marker) ? lesson.title.slice(0, lesson.title.lastIndexOf(marker)) : lesson.title;
+      await this.prisma.plannerLesson.update({
+        where: { id: lesson.id },
+        data: {
+          notes,
+          title: `${head}${marker}${titleSuffix.slice(0, 80)}`.slice(0, 255),
+          objectives: [titleSuffix.slice(0, 180)] as Prisma.InputJsonValue,
+        },
+      });
+    }
   }
 
   async updateLesson(
@@ -1317,25 +1454,6 @@ export class AcademicPlannersWorkflowService {
     return { planner, version, chapter };
   }
 
-  private async refreshTeachingPacks(
-    chapters: Array<{ libraryBookChapterId: string | null; titleSnapshot: string }>,
-  ): Promise<Array<{ code: string; message: string }>> {
-    const warnings: Array<{ code: string; message: string }> = [];
-    for (const chapter of chapters) {
-      if (!chapter.libraryBookChapterId) continue;
-      try {
-        await refreshChapterTeachingPack(this.prisma, chapter.libraryBookChapterId);
-      } catch (error) {
-        warnings.push({
-          code: 'TEACHING_PACK_REFRESH_FAILED',
-          message: `${chapter.titleSnapshot}: ${
-            error instanceof Error ? error.message : 'Teaching pack could not be refreshed.'
-          } The previous pack was kept. Run generate again after deploy, or refresh the chapter pack when generation succeeds.`,
-        });
-      }
-    }
-    return warnings;
-  }
 }
 
 function teachingPackStringArray(value: unknown): string[] {

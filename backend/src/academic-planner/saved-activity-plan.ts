@@ -199,6 +199,8 @@ export function activityDayNotes(input: {
   periodMinutes?: number;
   chapterText?: string;
   missingReason?: string;
+  /** Pack is still being generated. Do not show the incomplete-activity sentence yet. */
+  generating?: boolean;
 }): { notes: string; title: string; objective: string } {
   const selected = chooseShowableChapterActivity({
     activities: input.activities,
@@ -213,6 +215,13 @@ export function activityDayNotes(input: {
       objective: displayObjective(selected) || `Apply the main idea of ${input.chapterTitle}.`,
     };
   }
+  if (input.generating) {
+    return {
+      notes: generatingActivityNote(input.chapterTitle),
+      title: 'Chapter activity',
+      objective: `Apply the main idea of ${input.chapterTitle}.`,
+    };
+  }
   const hasActivities = input.activities.some((activity) => activity.title?.trim() || activity.description?.trim());
   const reason = hasActivities
     ? `The saved activity for ${input.chapterTitle} is not complete enough to teach. Use the next numbered application in the textbook.`
@@ -222,6 +231,25 @@ export function activityDayNotes(input: {
     title: 'Chapter activity',
     objective: `Apply the main idea of ${input.chapterTitle}.`,
   };
+}
+
+/** Shown on an Activity day until that chapter’s pack has settled. */
+export function generatingActivityNote(chapterTitle: string): string {
+  return `Generating the activity for ${chapterTitle}.`;
+}
+
+/** Shown after the retry is used up and there is no teachable card to keep. */
+export function activityRefreshFailureNote(chapterTitle: string, error: unknown): string {
+  const message = error instanceof Error ? error.message.trim() : '';
+  if (/timed out|timeout/i.test(message)) {
+    return `Activity generation timed out for ${chapterTitle}.`;
+  }
+  if (message) return message;
+  return `Activity generation failed for ${chapterTitle}.`;
+}
+
+export function lessonStillGeneratingActivity(notes: string | null | undefined): boolean {
+  return /Generating the activity for /i.test(notes ?? '');
 }
 
 function fittedSteps(steps: string[], total: number): Array<{ minutes: number; text: string }> {

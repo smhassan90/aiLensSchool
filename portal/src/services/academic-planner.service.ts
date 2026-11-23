@@ -558,7 +558,7 @@ export const academicPlannerService = {
 
         body: JSON.stringify({ expectedRevision }),
 
-        timeoutMs: 600_000,
+        timeoutMs: 120_000,
 
       },
 

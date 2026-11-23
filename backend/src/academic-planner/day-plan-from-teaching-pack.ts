@@ -55,6 +55,8 @@ export function generateDayPlanFromTeachingPacks(input: {
   settings: PlannerSettings;
   timetableSource: ScheduleSummary['timetableSource'];
   keyFactory?: () => string;
+  /** Library chapters whose activity is still being generated. */
+  generatingLibraryChapterIds?: Set<string>;
 }): { lessons: ScheduleLessonDraft[]; summary: ScheduleSummary } | null {
   const ordered = [...input.chapters].sort((a, b) => a.sortOrder - b.sortOrder);
   if (!ordered.length) return null;
@@ -118,6 +120,10 @@ export function generateDayPlanFromTeachingPacks(input: {
               preferredSliceKeys,
               chapterText,
               missingReason: reason,
+              generating: Boolean(
+                chapter.libraryBookChapterId &&
+                  input.generatingLibraryChapterIds?.has(chapter.libraryBookChapterId),
+              ),
             }),
           );
           continue;
@@ -207,6 +213,10 @@ export function generateDayPlanFromTeachingPacks(input: {
           periodMinutes,
           chapterText,
           missingReason: reason ?? undefined,
+          generating: Boolean(
+            chapter.libraryBookChapterId &&
+              input.generatingLibraryChapterIds?.has(chapter.libraryBookChapterId),
+          ),
         });
         teacherNotes = day.notes;
         if (day.title !== 'Chapter activity') usedActivityTitles.push(day.title);
@@ -425,6 +435,7 @@ function draftFromActivityDay(input: {
   preferredSliceKeys: string[];
   chapterText: string;
   missingReason: string | null;
+  generating?: boolean;
 }): Omit<ScheduleLessonDraft, 'scheduledDate' | 'periodNumber' | 'slotStartTime' | 'slotEndTime'> & { notes: string } {
   const day = activityDayNotes({
     chapterTitle: input.chapterTitle,
@@ -432,6 +443,7 @@ function draftFromActivityDay(input: {
     preferredSliceKeys: input.preferredSliceKeys,
     periodMinutes: input.periodMinutes,
     chapterText: input.chapterText,
+    generating: input.generating,
     missingReason:
       input.missingReason ??
       `No saved activity for ${input.chapterTitle}.`,
