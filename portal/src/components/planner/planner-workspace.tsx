@@ -9,6 +9,7 @@ import { AiWait } from "@/components/layout/ai-wait";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/layout/empty-state";
 import { academicPlannerService, type PlannerVersionPayload } from "@/services/academic-planner.service";
+import { schoolsService } from "@/services/schools.service";
 import { formatStatusLabel } from "@/lib/display-labels";
 import { formatDate } from "@/lib/utils";
 import { PlannerStatusBanner } from "@/components/planner/planner-status-banner";
@@ -40,6 +41,12 @@ export function PlannerWorkspace({ plannerId, versionId, readOnly, listHref, aut
   const [moveLesson, setMoveLesson] = useState<PlannerLesson | null>(null);
   const [moveDate, setMoveDate] = useState("");
   const [movePeriod, setMovePeriod] = useState("1");
+
+  const branding = useQuery({
+    queryKey: ["school-branding"],
+    queryFn: () => schoolsService.getBranding(),
+    staleTime: 60 * 60 * 1000,
+  });
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["planner-version", plannerId, versionId],
@@ -181,12 +188,13 @@ export function PlannerWorkspace({ plannerId, versionId, readOnly, listHref, aut
 
   return (
     <div className="space-y-6">
-      <PlannerPrintSheet
-        title={plannerTitle}
-        subtitle={`${data.planner.classLabel} · ${data.planner.subject.name} · Exam ${formatDate(data.planner.examDate)}`}
-        lessons={dayPlanLessons}
-        chapterTitle={chapterTitle}
-      />
+      <div className="hidden print:block">
+        <PlannerPrintSheet
+          payload={data}
+          schoolName={branding.data?.name}
+          schoolLogo={branding.data?.logo}
+        />
+      </div>
       <div className="print:hidden space-y-6">
       <PageHeader
         title={plannerTitle}

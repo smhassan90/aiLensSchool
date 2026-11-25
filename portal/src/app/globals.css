@@ -154,7 +154,8 @@
   }
 
   .exam-print,
-  .exam-solution {
+  .exam-solution,
+  .planner-print {
     display: block !important;
     visibility: visible !important;
     color: #000 !important;
@@ -165,7 +166,8 @@
     border-color: #000 !important;
   }
 
-  .exam-print * {
+  .exam-print *,
+  .planner-print * {
     color: #000 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
@@ -179,6 +181,28 @@
   .report-card-sheet:last-child {
     page-break-after: auto;
     break-after: auto;
+  }
+
+  body:has(#planner-print) > *:not(#planner-print) {
+    display: none !important;
+  }
+
+  #planner-print {
+    display: block !important;
+    width: 100% !important;
+    color: #000 !important;
+    background: #fff !important;
+  }
+
+  #planner-print,
+  #planner-print * {
+    color: #000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .planner-print thead {
+    display: table-header-group;
   }
 }
 

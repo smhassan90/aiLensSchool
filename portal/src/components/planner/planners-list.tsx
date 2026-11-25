@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Printer, Trash2 } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -23,7 +24,10 @@ import {
 import {
   academicPlannerService,
   type PlannerListItem,
+  type PlannerVersionPayload,
 } from "@/services/academic-planner.service";
+import { schoolsService } from "@/services/schools.service";
+import { PlannerPrintSheet } from "@/components/planner/planner-print-sheet";
 import { formatStatusLabel, friendlyApiErrorMessage } from "@/lib/display-labels";
 import { formatDate } from "@/lib/utils";
 import { useToast } from "@/providers/toast-provider";
@@ -39,6 +43,50 @@ export function PlannersList({ planners, plannerHref, allowDelete = true }: Plan
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [pendingDelete, setPendingDelete] = useState<PlannerListItem | null>(null);
+  const [printingId, setPrintingId] = useState<string | null>(null);
+  const [printPayload, setPrintPayload] = useState<PlannerVersionPayload | null>(null);
+
+  const branding = useQuery({
+    queryKey: ["school-branding"],
+    queryFn: () => schoolsService.getBranding(),
+    staleTime: 60 * 60 * 1000,
+  });
+
+  useEffect(() => {
+    const clear = () => setPrintPayload(null);
+    window.addEventListener("afterprint", clear);
+    return () => window.removeEventListener("afterprint", clear);
+  }, []);
+
+  useEffect(() => {
+    if (!printPayload || branding.isPending) return;
+    const id = window.setTimeout(() => window.print(), 80);
+    return () => window.clearTimeout(id);
+  }, [printPayload, branding.isPending]);
+
+  const printPlanner = async (row: PlannerListItem) => {
+    if (!row.workingVersionId) {
+      toast({
+        title: "Nothing to print yet",
+        description: "Open the planner and build the schedule first.",
+        variant: "error",
+      });
+      return;
+    }
+    setPrintingId(row.id);
+    try {
+      const payload = await academicPlannerService.getVersion(row.id, row.workingVersionId);
+      setPrintPayload(payload);
+    } catch (err) {
+      toast({
+        title: "Could not print planner",
+        description: friendlyApiErrorMessage(err),
+        variant: "error",
+      });
+    } finally {
+      setPrintingId(null);
+    }
+  };
 
   const remove = useMutation({
     mutationFn: (id: string) => academicPlannerService.archive(id),
@@ -71,7 +119,7 @@ export function PlannersList({ planners, plannerHref, allowDelete = true }: Plan
             <TableHead>Teacher</TableHead>
             <TableHead>Exam</TableHead>
             <TableHead>Status</TableHead>
-            {allowDelete && <TableHead className="w-[88px] text-right">Actions</TableHead>}
+            <TableHead className="text-right">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -86,24 +134,39 @@ export function PlannersList({ planners, plannerHref, allowDelete = true }: Plan
               <TableCell>{row.teacherName}</TableCell>
               <TableCell>{formatDate(row.examDate)}</TableCell>
               <TableCell>{formatStatusLabel(row.workingVersionStatus ?? row.status)}</TableCell>
-              {allowDelete && (
-                <TableCell className="text-right">
+              <TableCell className="text-right">
+                <div className="flex items-center justify-end gap-1">
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     size="sm"
-                    className="text-destructive hover:text-destructive"
-                    disabled={remove.isPending}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setPendingDelete(row);
+                    disabled={printingId === row.id}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void printPlanner(row);
                     }}
                   >
-                    <Trash2 className="h-4 w-4" aria-hidden />
-                    <span className="sr-only">Delete</span>
+                    <Printer className="h-4 w-4" aria-hidden />
+                    {printingId === row.id ? "Preparing" : "Print"}
                   </Button>
-                </TableCell>
-              )}
+                  {allowDelete && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:text-destructive"
+                      disabled={remove.isPending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setPendingDelete(row);
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden />
+                      <span className="sr-only">Delete</span>
+                    </Button>
+                  )}
+                </div>
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -135,6 +198,18 @@ export function PlannersList({ planners, plannerHref, allowDelete = true }: Plan
           </div>
         </DialogContent>
       </Dialog>
+
+      {printPayload &&
+        createPortal(
+          <div id="planner-print" className="hidden">
+            <PlannerPrintSheet
+              payload={printPayload}
+              schoolName={branding.data?.name}
+              schoolLogo={branding.data?.logo}
+            />
+          </div>,
+          document.body,
+        )}
     </>
   );
 }
