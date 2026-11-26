@@ -474,8 +474,11 @@ describe('Class 10 English activity quality', () => {
   });
 
   it('asks the model to read the unit instead of picking from a format menu', () => {
-    expect(CHAPTER_TEACHING_PACK_PROMPT_VERSION).toBe('chapter-teaching-pack-v13');
+    expect(CHAPTER_TEACHING_PACK_PROMPT_VERSION).toBe('chapter-teaching-pack-v14');
     const prompts = `${CHAPTER_TEACHING_PACK_SYSTEM_PROMPT}\n${CHAPTER_ACTIVITY_SYSTEM_PROMPT}`;
+    expect(prompts).toMatch(/seated groups, one group for each/);
+    expect(prompts).toMatch(/students stay seated/i);
+    expect(prompts).not.toMatch(/Ideological Basis|Shah Waliullah|Land and Climate/);
     expect(prompts).toMatch(/Read the whole supplied unit/i);
     expect(prompts).toMatch(/application/i);
     expect(prompts).toMatch(/different numbers/i);
@@ -675,7 +678,7 @@ describe('Class 10 English activity quality', () => {
       'Find the height of the wall.',
       'Find the height of the wall. The answer is 15 metres.',
     );
-    expect(collectClassroomFocusIssues(withSteps({ ...height, description: leaked, checkUnderstanding: 'The height is 15 metres.' }), chapter).join(' ')).toMatch(
+    expect(collectClassroomFocusIssues(withSteps({ ...height, description: leaked, checkUnderstanding: 'The height is 15 metres.' } as SavedActivity), chapter).join(' ')).toMatch(
       /keep the student item/,
     );
   });

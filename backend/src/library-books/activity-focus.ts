@@ -82,11 +82,11 @@ function namedRoleCount(text: string): number | null {
 
 const RESTAGE =
   /\breplay the\b|\breconstruction of\b|\bact out the court\b|\bact out the textbook\b|\breconstruct the\b/i;
-const EXTRA_TASK = /\bwrite a motto\b|\bcollect slips\b|\bread tomorrow\b|\b1\s*[-–to]+\s*9\b/i;
+const EXTRA_TASK = /\bwrite a motto\b|\bcollect slips\b|\bread tomorrow\b|\b1\s*[-–]\s*9\s+attempt\b/i;
 const EXAMPLE_ANSWER =
   /\bexample\s+(answer|argument|verdict|question|decision|working)\b|\bworked example\b|\bfor example\b|\bsample\s*:|\bexample\s*:/i;
 const STUDENT_ACTION =
-  /\b(decid\w*|defend\w*|advis\w*|keep|limit|stop|writ\w*|perform\w*|judg\w*|solv\w*|calculat\w*|measur\w*|classif\w*|predict\w*|construct\w*|experiment\w*|locat\w*|build\w*|draw\w*|compar\w*|count\w*|observ\w*|test\w*|speak\w*|argu\w*|debat\w*|answer\w*|convert\w*|simplif\w*|prov\w*)\b/i;
+  /\b(decid\w*|defend\w*|advis\w*|keep|limit|stop|writ\w*|perform\w*|judg\w*|solv\w*|calculat\w*|measur\w*|classif\w*|predict\w*|construct\w*|experiment\w*|locat\w*|build\w*|draw\w*|compar\w*|count\w*|observ\w*|test\w*|speak\w*|argu\w*|debat\w*|answer\w*|convert\w*|simplif\w*|prov\w*)\b|\b(?:giv\w*|tell\w*|plac\w*)\s+(?:one\s+)?points?\b/i;
 const BROKEN_PHRASE = /\bkeep moderated\b|…|\.{3}/i;
 const LECTURE_STAMP = /\bteacher explanation\b|\bguided practice\b|\bstudent practice\b|\bintroduction and instructions\b/i;
 const GAME_WRAPPER =
@@ -94,9 +94,7 @@ const GAME_WRAPPER =
 const ONE_STEP_PASS =
   /\b(pass(?:es|ed|ing)? (?:around|on|it|one step|the next)|one step of (?:a |the )?(?:conversion|method|solution)|each (?:student|person|member) (?:only )?(?:does|writes|completes) one step|next (?:student|person) (?:does|finishes|writes) the next step|stand(?:ing)? in a circle|sit(?:ting)? in a circle)\b/i;
 const SHOW_THE_IDEA = /\bshow the idea of\b/i;
-const SKILL_SIGNAL =
-  /\b(convert|construct|compass|prove|proving|ratio|proportion|degrees|minutes|chord|tangent|equation|formula|calculate|measure|simplify)\b/i;
-const SKILL_PROCEDURE = /\b(step|method|formula|calculate|convert|construct|solve|simplify|prove)\b/i;
+/** A real calculation, construction, or measured proof. Ordinary prose words do not count. */
 
 const APPLICATION_ASK =
   /\b(?:find|calculate|determine|work out)\s+(?:the\s+)?[a-z]|\bhow\s+(?:tall|far|long|much|many)\b|\bwhat\s+is\s+the\b/i;
@@ -179,9 +177,24 @@ export function studentTaskStatesCheckedResult(description: string, check?: stri
 export function chapterIsSkillUnit(chapterText?: string): boolean {
   const chapter = chapterText ?? '';
   if (!chapter.trim()) return false;
-  if (SKILL_SIGNAL.test(chapter)) return true;
-  const digits = chapter.match(/\d/g)?.length ?? 0;
-  return digits >= 3 && SKILL_PROCEDURE.test(chapter);
+  if (/\b(equation|formula|numerator|denominator|theorem|chord|tangent|hypotenuse)\b/i.test(chapter)) {
+    return true;
+  }
+  if (/\b(calculate|simplify)\b/i.test(chapter) && /\d/.test(chapter)) return true;
+  if (/\bsolve\b/i.test(chapter) && /\b(equation|unknown|for x|the value)\b/i.test(chapter)) return true;
+  if (/\bconvert\b/i.test(chapter) && /\b(degrees|minutes|seconds|ratio|fraction|decimal)\b/i.test(chapter)) {
+    return true;
+  }
+  if (/\bconstruct\b/i.test(chapter) && /\b(triangle|circle|angle|perpendicular|bisector|compass)\b/i.test(chapter)) {
+    return true;
+  }
+  if (/\b(prove|proving)\b/i.test(chapter) && /\b(theorem|congruent|to prove)\b/i.test(chapter)) return true;
+  if (/\d+\s*:\s*\d+/.test(chapter) && /\b(ratio|proportion)\b/i.test(chapter)) return true;
+  if (/\bratio\b/i.test(chapter) && /\b(simplif\w*|product of the means)\b/i.test(chapter)) return true;
+  if (/\bdegrees\b/i.test(chapter) && /\bminutes\b/i.test(chapter) && /\b(seconds|convert|angle)\b/i.test(chapter)) {
+    return true;
+  }
+  return false;
 }
 
 function hasSkillItem(description: string): boolean {

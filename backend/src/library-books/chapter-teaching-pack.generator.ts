@@ -9,6 +9,7 @@ import {
   CHAPTER_TEACHING_PACK_PROMPT_VERSION,
   CHAPTER_TEACHING_PACK_SYSTEM_PROMPT,
 } from '../ai/prompts';
+import { activityShapeGuidance } from './chapter-activity-shape';
 import { buildTeachingPackHeader } from './class-age-hint';
 import { isShowableSavedActivity } from '../academic-planner/saved-activity-plan';
 import { activitiesRepeatEachOther, collectClassroomFocusIssues } from './activity-focus';
@@ -117,7 +118,7 @@ async function requestChapterActivities(
     : '';
   const { text, provider, model } = await requestModelText(
     CHAPTER_ACTIVITY_SYSTEM_PROMPT,
-    `${header}${repair}\n\nUse only these section keys:\n${keys}\n\n--- CHAPTER ---\n${activityChapterContext(compiled)}\n--- END CHAPTER ---`,
+    `${header}${activityShapeGuidance(compiled)}${repair}\n\nUse only these section keys:\n${keys}\n\n--- CHAPTER ---\n${activityChapterContext(compiled)}\n--- END CHAPTER ---`,
   );
   const raw = parseModelJson(text);
   const returned = Array.isArray(raw) ? raw : (raw as { activities?: unknown }).activities;
@@ -226,7 +227,7 @@ async function requestCompletePack(
     if (compiled.length <= FULL_TEXT_LIMIT) {
       const { pack, provider, model } = await requestTeachingPack(
         CHAPTER_TEACHING_PACK_SYSTEM_PROMPT,
-        `${header}${repair}\n\n--- CHAPTER TEXT ---\n${compiled}\n--- END CHAPTER TEXT ---`,
+        `${header}${activityShapeGuidance(compiled)}${repair}\n\n--- CHAPTER TEXT ---\n${compiled}\n--- END CHAPTER TEXT ---`,
       );
       return acceptPack(pack, compiled, warnings, provider, model, correction);
     }
@@ -238,7 +239,7 @@ async function requestCompletePack(
     });
     const first = await requestTeachingPack(
       CHAPTER_TEACHING_PACK_SYSTEM_PROMPT,
-      `${header}${repair}\n\nThe unit is long. Every section below is included. Design the activities from what is specific in this unit, and include the material the teacher needs.\n\n${activityChapterContext(compiled)}`,
+      `${header}${activityShapeGuidance(compiled)}${repair}\n\nThe unit is long. Every section below is included. Design the activities from what is specific in this unit, and include the material the teacher needs.\n\n${activityChapterContext(compiled)}`,
     );
 
     let questions = first.pack.questions;

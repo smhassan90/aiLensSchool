@@ -70,6 +70,19 @@ export function activityFitScore(activity: ActivityLike): number {
   return score;
 }
 
+/** A quoted line may be the student's own wording when its content words are already in the chapter. */
+export function quoteUsesChapterWords(phrase: string, chapter: string): boolean {
+  const words = phrase
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length > 3 && !STOP.has(word));
+  if (words.length < 4) return false;
+  const hay = chapter.toLowerCase();
+  const hits = words.filter((word) => hay.includes(word)).length;
+  return hits / words.length >= 0.6;
+}
+
 function tokens(value: string): string[] {
   return value
     .toLowerCase()
@@ -454,7 +467,9 @@ export function collectActivityIssues(
       const quotes = `${description} ${steps} ${activity.participationTechnique}`.match(/"([^"]{24,})"/g) ?? [];
       for (const quoted of quotes) {
         const phrase = quoted.slice(1, -1).toLowerCase().replace(/\s+/g, ' ');
-        if (!chapter.includes(phrase)) issues.push(`${label}: quote is not in the chapter`);
+        if (!chapter.includes(phrase) && !quoteUsesChapterWords(phrase, chapter)) {
+          issues.push(`${label}: quote is not in the chapter`);
+        }
       }
     }
   });
